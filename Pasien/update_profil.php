@@ -8,29 +8,25 @@ if (!isset($_SESSION['pasien_login'])) {
     exit;
 }
 
-// Cek apakah data dikirim dari form
 if (isset($_POST['no_hp'])) {
+    // PERBAIKAN BUG-011: Mengunci ID mutlak dari Session, memutus celah bypass manipulasi input IDOR
     $id = $_SESSION['id_pasien'];
 
-    // Ambil data dari form dengan proteksi injection
     $hp = mysqli_real_escape_string($conn, $_POST['no_hp']);
     $alamat = mysqli_real_escape_string($conn, $_POST['alamat']);
     $bpjs = mysqli_real_escape_string($conn, $_POST['no_bpjs']);
 
-    // Update ke Database
     $sql = "UPDATE pasien SET no_hp='$hp', alamat='$alamat', no_bpjs='$bpjs' WHERE id='$id'";
 
     if ($conn->query($sql) === TRUE) {
-        // Redirect ke dashboard dengan pesan sukses
-        header("Location: dashboard_pasien.php?msg=Profil Anda berhasil diperbarui!&type=success");
+        header("Location: dashboard_pasien.php?msg=" . urlencode("Profil Anda berhasil diperbarui!") . "&type=success");
         exit;
     } else {
-        // Redirect ke dashboard dengan pesan error jika database bermasalah
-        header("Location: dashboard_pasien.php?msg=Gagal memperbarui profil: " . $conn->error . "&type=error");
+        header("Location: dashboard_pasien.php?msg=" . urlencode("Gagal memperbarui profil: " . $conn->error) . "&type=error");
         exit;
     }
 } else {
-    // Kalau akses langsung tanpa form, balikkan ke dashboard
     header("location:dashboard_pasien.php");
     exit;
 }
+?>

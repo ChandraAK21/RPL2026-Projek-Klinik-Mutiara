@@ -1,43 +1,50 @@
 <?php
 include '../koneksi.php';
 
-// Memunculkan error jika ada masalah di database agar tidak Error 500
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
-if(isset($_POST['daftar'])){
-    // Mengambil data dari form
-    $nama     = mysqli_real_escape_string($conn, $_POST['nama']);
-    $nik      = mysqli_real_escape_string($conn, $_POST['nik']);
-    $hp       = mysqli_real_escape_string($conn, $_POST['hp']);
-    $password = mysqli_real_escape_string($conn, $_POST['password']); 
-    $jk       = mysqli_real_escape_string($conn, $_POST['jenis_kelamin']); // Ambil Jenis Kelamin
+$msg_url = "";
+$type_url = "";
 
-    // 1. Cek NIK ganda
-    $cek = $conn->query("SELECT id FROM pasien WHERE nik='$nik'");
-    if($cek->num_rows > 0){
-        echo "<script>alert('NIK sudah terdaftar! Silakan login.'); window.location='login_pasien.php';</script>";
+if (isset($_POST['daftar'])) {
+    $nama     = $_POST['nama'];
+    $nik      = $_POST['nik'];
+    $hp       = $_POST['hp'];
+    $password = $_POST['password']; 
+    $jk       = $_POST['jenis_kelamin'];
+
+    // PERBAIKAN BUG-002: Enkripsi kata sandi menggunakan model hashing yang aman
+    $password_hashed = password_hash($password, PASSWORD_DEFAULT);
+
+    // PERBAIKAN BUG-001: Implementasi Prepared Statement pada pencarian data
+    $stmt_cek = $conn->prepare("SELECT id FROM pasien WHERE nik = ?");
+    $stmt_cek->bind_param("s", $nik);
+    $stmt_cek->execute();
+    $cek = $stmt_cek->get_result();
+
+    if ($cek->num_rows > 0) {
+        header("Location: login_pasien.php?msg=" . urlencode("NIK sudah terdaftar! Silakan login.") . "&type=error");
+        exit;
     } else {
-        // 2. Generate No. RM Sementara
         $temp_rm = "RM-" . time(); 
         
-        // Simpan ke database (Jenis Kelamin menggunakan variabel $jk)
-        $sql = "INSERT INTO pasien (nama, nik, no_hp, password, no_rm, jenis_kelamin, usia, alamat) 
-                VALUES ('$nama', '$nik', '$hp', '$password', '$temp_rm', '$jk', 0, '-')";
+        // PERBAIKAN BUG-001: Implementasi Prepared Statement pada kueri INSERT data
+        $stmt_ins = $conn->prepare("INSERT INTO pasien (nama, nik, no_hp, password, no_rm, jenis_kelamin, usia, alamat) VALUES (?, ?, ?, ?, ?, ?, 0, '-')");
+        $stmt_ins->bind_param("ssssss", $nama, $nik, $hp, $password_hashed, $temp_rm, $jk);
         
-        if($conn->query($sql) === TRUE){
+        if ($stmt_ins->execute()) {
             $last_id = $conn->insert_id;
-            // Format No RM otomatis: RM-001, RM-002, dst.
             $new_rm = "RM-" . str_pad($last_id, 3, '0', STR_PAD_LEFT);
             
-            // Update No RM yang fix
-            $conn->query("UPDATE pasien SET no_rm='$new_rm' WHERE id='$last_id'");
+            $stmt_upd = $conn->prepare("UPDATE pasien SET no_rm = ? WHERE id = ?");
+            $stmt_upd->bind_param("si", $new_rm, $last_id);
+            $stmt_upd->execute();
 
-            echo "<script>
-                    alert('Pendaftaran Berhasil! \\nNomor Rekam Medis Anda: $new_rm \\nSilakan Login menggunakan No. RM tersebut.');
-                    window.location='login_pasien.php';
-                </script>";
+            header("Location: login_pasien.php?msg=" . urlencode("Pendaftaran Berhasil! No. RM Anda: $new_rm. Silakan login.") . "&type=success");
+            exit;
         } else {
-            echo "Error: " . $conn->error;
+            header("Location: register_pasien.php?msg=" . urlencode("Terjadi kegagalan sistem pendaftaran.") . "&type=error");
+            exit;
         }
     }
 }
@@ -50,16 +57,9 @@ if(isset($_POST['daftar'])){
     <title>Daftar Pasien Baru</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
-    <style>
-        body { background: #f1f5f9; font-family: 'Inter', sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
-        .card { background: white; padding: 30px; border-radius: 15px; width: 100%; max-width: 400px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
-        h2 { text-align: center; color: #0ea5e9; margin-top: 0; }
-        label { font-size: 12px; font-weight: bold; display: block; margin-top: 10px; }
-        input, select { width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; }
-        .btn-submit { width: 100%; padding: 12px; background: #0ea5e9; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 15px; }
-        .btn-submit:hover { background: #0284c7; }
-        .back-link { display: block; text-align: center; margin-top: 15px; text-decoration: none; color: #64748b; font-size: 14px; }
-    </style>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <link rel="stylesheet" href="../css/register-pasien-style.css">
 </head>
 <body>
     <div class="card">
@@ -71,7 +71,8 @@ if(isset($_POST['daftar'])){
             <input type="text" name="nama" required placeholder="Sesuai KTP">
             
             <label>NIK (Nomor KTP)</label>
-            <input type="number" name="nik" required placeholder="16 digit NIK">
+            <!-- PERBAIKAN BUG-008: Menambahkan aturan pengetikan min/max 16 karakter -->
+            <input type="number" name="nik" required minlength="16" maxlength="16" placeholder="16 digit NIK" oninput="if(this.value.length > 16) this.value = this.value.slice(0,16);">
 
             <label>Jenis Kelamin</label>
             <select name="jenis_kelamin" required>
@@ -84,12 +85,39 @@ if(isset($_POST['daftar'])){
             <input type="number" name="hp" required placeholder="08xxxxxxxxxx">
             
             <label>Buat Password</label>
-            <input type="password" name="password" required placeholder="Minimal 6 karakter">
+            <!-- PERBAIKAN UX-002: Menambahkan wadah pembungkus toggle mata -->
+            <div class="pass-wrapper">
+                <input type="password" id="inputPassword" name="password" required placeholder="Minimal 6 karakter">
+                <i class="fa-solid fa-eye" id="toggleEye" onclick="togglePassView()"></i>
+            </div>
             
             <button type="submit" name="daftar" class="btn-submit">Daftar Sekarang</button>
         </form>
         
         <a href="../index.php" class="back-link">Kembali ke Halaman Utama</a>
     </div>
+
+    <script>
+        // PERBAIKAN UX-002: Fungsi pemicu toggle show/hide password
+        function togglePassView() {
+            const passInput = document.getElementById("inputPassword");
+            const eyeIcon = document.getElementById("toggleEye");
+            if (passInput.type === "password") {
+                passInput.type = "text";
+                eyeIcon.classList.remove("fa-eye");
+                eyeIcon.classList.add("fa-eye-slash");
+            } else {
+                passInput.type = "password";
+                eyeIcon.classList.remove("fa-eye-slash");
+                eyeIcon.classList.add("fa-eye");
+            }
+        }
+
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get('msg')) {
+            Swal.fire({ text: urlParams.get('msg'), icon: urlParams.get('type'), confirmButtonColor: '#0ea5e9' });
+            window.history.replaceState({}, document.title, window.location.pathname);
+        }
+    </script>
 </body>
 </html>
